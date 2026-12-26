@@ -47,10 +47,12 @@ static int wlan_hdd_cfg80211_set_monitor_channel(struct wiphy *wiphy,
 
 """
 
-OPS_ANCHOR = "    .set_channel = wlan_hdd_cfg80211_set_channel,"
-OPS_NEW = (OPS_ANCHOR +
-           "\n    .set_monitor_channel = wlan_hdd_cfg80211_set_monitor_channel, "
-           "/* HACKERPHONE 0018 */")
+# NB: .set_channel above is wrapped in `#if LINUX_VERSION_CODE < KERNEL_VERSION(3,6,0)`
+# and is COMPILED OUT on this 4.9 kernel - so set_monitor_channel must be placed OUTSIDE
+# that block. Anchor on .scan (always compiled, right after the #endif) and insert before.
+OPS_ANCHOR = "    .scan = wlan_hdd_cfg80211_scan,"
+OPS_NEW = ("    .set_monitor_channel = wlan_hdd_cfg80211_set_monitor_channel, "
+           "/* HACKERPHONE 0018 */\n" + OPS_ANCHOR)
 
 
 def count_or_die(src, needle, label):
