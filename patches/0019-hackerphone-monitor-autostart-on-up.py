@@ -25,12 +25,16 @@ if "HACKERPHONE 0019 fwd decl" not in src:
     assert src.count(DECL_ANCHOR) == 1, "decl anchor not unique: %d" % src.count(DECL_ANCHOR)
     src = src.replace(DECL_ANCHOR, DECL_NEW, 1)
 
-# 2) auto-start block just before the final `return 0;` of __hdd_mon_open
-BODY_ANCHOR = ("    wlan_hdd_cfg80211_register_frames(pAdapter);\n"
+# 2) auto-start block just before the final `return 0;` of __hdd_mon_open.
+#    NB: patch 0003 already inserts netif_carrier_on/netif_tx_start_all_queues
+#    between register_frames and `return 0;`, so anchor on 0003's output (which
+#    runs before 0019 in the CI pipeline), not on the raw register_frames line.
+BODY_ANCHOR = ("   netif_carrier_on(dev);\n"
+               "   netif_tx_start_all_queues(dev);\n"
                "\n"
-               "   return 0;\n"
-               "}")
-BODY_NEW = ("    wlan_hdd_cfg80211_register_frames(pAdapter);\n"
+               "   return 0;")
+BODY_NEW = ("   netif_carrier_on(dev);\n"
+            "   netif_tx_start_all_queues(dev);\n"
             "\n"
             "   /* HACKERPHONE 0019: mon0 just came up in STA+MON. Auto-start the SCC\n"
             "    * monitor on the associated STA's channel so standard tools capture\n"
@@ -47,8 +51,7 @@ BODY_NEW = ("    wlan_hdd_cfg80211_register_frames(pAdapter);\n"
             "      }\n"
             "   }\n"
             "\n"
-            "   return 0;\n"
-            "}")
+            "   return 0;")
 if "HACKERPHONE_0019: mon0 up, STA assoc" not in src:
     assert src.count(BODY_ANCHOR) == 1, "body anchor not unique: %d" % src.count(BODY_ANCHOR)
     src = src.replace(BODY_ANCHOR, BODY_NEW, 1)
