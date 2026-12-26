@@ -64,7 +64,7 @@ int hp_mon_autostart(hdd_context_t *pHddCtx, v_U8_t chan)
       return -ENODEV;
    mc->ChannelNo = chan;
    mc->ChannelBW = 20;
-   mc->crcCheckEnabled = 1;
+   mc->crcCheckEnabled = 0;   /* EXP: 0=pass frames even if FCS-flagged (chasing beacons) */
    mc->typeSubtypeBitmap = 0xFFFFFFFFFFFFULL; /* all mgmt+ctrl+data subtypes */
    mc->numOfMacFilters = 0;                   /* 0 = RECEIVE ALL PACKETS */
    mc->is80211to803ConReq = 0;                /* keep raw 802.11 (radiotap) */
