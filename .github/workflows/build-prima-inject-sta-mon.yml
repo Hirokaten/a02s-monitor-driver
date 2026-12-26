@@ -34,6 +34,7 @@ on:
       - 'patches/0016-hackerphone-allow-vif-during-sta-mon.py'
       - 'patches/0017-hackerphone-transparent-monitor-setchannel.py'
       - 'patches/0018-hackerphone-add-set-monitor-channel.py'
+      - 'patches/0019-hackerphone-monitor-autostart-on-up.py'
 
 permissions:
   contents: read
@@ -170,6 +171,10 @@ jobs:
           python3 "$GITHUB_WORKSPACE/repo/patches/0018-hackerphone-add-set-monitor-channel.py" "$CFG"
           echo "=== patched cfg80211.c set_monitor_channel ==="
           grep -n 'HACKERPHONE_0018' "$CFG" || { echo "ERROR: 0018 marker missing"; exit 1; }
+          # --- APPLY 0019: auto-start SCC monitor on mon0-up using the STA channel ---
+          python3 "$GITHUB_WORKSPACE/repo/patches/0019-hackerphone-monitor-autostart-on-up.py" "$MAIN"
+          echo "=== patched main.c monitor-autostart-on-up ==="
+          grep -n 'HACKERPHONE_0019' "$MAIN" || { echo "ERROR: 0019 marker missing"; exit 1; }
 
       - name: Install dependencies
         run: |
