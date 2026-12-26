@@ -33,6 +33,7 @@ on:
       - 'patches/0015-hackerphone-combo-sta2-mon.py'
       - 'patches/0016-hackerphone-allow-vif-during-sta-mon.py'
       - 'patches/0017-hackerphone-transparent-monitor-setchannel.py'
+      - 'patches/0018-hackerphone-add-set-monitor-channel.py'
 
 permissions:
   contents: read
@@ -165,6 +166,10 @@ jobs:
           echo "=== patched main.c + cfg80211.c transparent-monitor ==="
           grep -n 'HACKERPHONE_0017' "$MAIN" || { echo "ERROR: 0017 main.c marker missing"; exit 1; }
           grep -n 'HACKERPHONE 0017' "$CFG" || { echo "ERROR: 0017 cfg80211.c marker missing"; exit 1; }
+          # --- APPLY 0018: add .set_monitor_channel op (standard iw/airodump channel-set -> SCC capture) ---
+          python3 "$GITHUB_WORKSPACE/repo/patches/0018-hackerphone-add-set-monitor-channel.py" "$CFG"
+          echo "=== patched cfg80211.c set_monitor_channel ==="
+          grep -n 'HACKERPHONE_0018' "$CFG" || { echo "ERROR: 0018 marker missing"; exit 1; }
 
       - name: Install dependencies
         run: |
