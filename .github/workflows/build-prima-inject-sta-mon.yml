@@ -36,6 +36,8 @@ on:
       - 'patches/0018-hackerphone-add-set-monitor-channel.py'
       - 'patches/0019-hackerphone-monitor-autostart-on-up.py'
       - 'patches/0020-hackerphone-procinit-in-monitor-mode.py'
+      - 'patches/0021-hackerphone-monitor-tx-queue-start.py'
+      - 'patches/0022-hackerphone-monitor-session-tx.py'
 
 permissions:
   contents: read
@@ -92,6 +94,9 @@ jobs:
           echo "=== patched hdd_mon_hard_start_xmit (head) ==="
           grep -n 'HACKERPHONE DRAFT' "$TXRX" || { echo "ERROR: patch marker missing"; exit 1; }
           grep -nE 'sme_sendAction|hdd_get_adapter\(.*WLAN_HDD_INFRA_STATION|radiotap' "$TXRX" || true
+          # --- APPLY 0022: monitor-session TX fallback (inject in native monitor mode) ---
+          python3 "$GITHUB_WORKSPACE/repo/patches/0022-hackerphone-monitor-session-tx.py" "$TXRX"
+          grep -n 'HACKERPHONE 0022' "$TXRX" || { echo "ERROR: 0022 marker missing"; exit 1; }
           # --- APPLY 0003: make the monitor netdev TX-capable (type 803 + carrier/queue up) ---
           MAIN="$GITHUB_WORKSPACE/ksrc/drivers/staging/prima/CORE/HDD/src/wlan_hdd_main.c"
           python3 "$GITHUB_WORKSPACE/repo/patches/0003-hackerphone-mon-netdev-tx-enable.py" "$MAIN"
@@ -180,6 +185,10 @@ jobs:
           python3 "$GITHUB_WORKSPACE/repo/patches/0020-hackerphone-procinit-in-monitor-mode.py" "$MAIN"
           echo "=== patched main.c procinit-in-monitor-mode ==="
           grep -n 'HACKERPHONE_0020' "$MAIN" || { echo "ERROR: 0020 marker missing"; exit 1; }
+          # --- APPLY 0021: start wlan0 TX queue in native monitor mode (enables injection) ---
+          python3 "$GITHUB_WORKSPACE/repo/patches/0021-hackerphone-monitor-tx-queue-start.py" "$MAIN"
+          echo "=== patched main.c monitor-tx-queue-start ==="
+          grep -n 'HACKERPHONE_0021' "$MAIN" || { echo "ERROR: 0021 marker missing"; exit 1; }
 
       - name: Install dependencies
         run: |
