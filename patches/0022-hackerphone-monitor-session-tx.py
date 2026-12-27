@@ -32,11 +32,16 @@ OLD = (
 NEW = (
     "   pStaAdapter = hdd_get_adapter(pHddCtx, WLAN_HDD_INFRA_STATION);\n"
     "   if (pStaAdapter == NULL) {\n"
-    "      /* HACKERPHONE 0022: native monitor mode (con_mode=4) has no STA session.\n"
-    "       * Fall back to the monitor adapter's own vdev session so raw injection\n"
-    "       * (aireplay-ng) works in standalone monitor too, not just STA+MON. */\n"
-    "      printk(KERN_ERR \"HACKERPHONE_XMIT: no STA - using monitor adapter session\\n\");\n"
-    "      pStaAdapter = pMonAdapter;\n"
+    "      /* HACKERPHONE 0022: native monitor mode (con_mode=4) has NO STA session.\n"
+    "       * The monitor vdev also has no valid SME session, so routing TX through\n"
+    "       * sme_sendAction() here dereferences a garbage per-session lock and panics\n"
+    "       * (confirmed on-device: Kernel BUG at vos_lock_acquire <- sme_sendAction,\n"
+    "       * crashing on monitor bring-up as soon as the TX queue flushed any frame).\n"
+    "       * Until a proper low-level raw-monitor TX path (WDA/WLANTL, not SME) is\n"
+    "       * wired, DROP gracefully here so standalone-monitor CAPTURE stays stable\n"
+    "       * instead of crashing. Injection in monitor mode = still open. */\n"
+    "      printk(KERN_ERR \"HACKERPHONE_XMIT: monitor mode - no SME session, dropping (raw TX not yet wired)\\n\");\n"
+    "      goto drop;\n"
     "   }"
 )
 
