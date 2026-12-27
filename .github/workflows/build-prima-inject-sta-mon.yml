@@ -38,7 +38,6 @@ on:
       - 'patches/0020-hackerphone-procinit-in-monitor-mode.py'
       - 'patches/0021-hackerphone-monitor-tx-queue-start.py'
       - 'patches/0022-hackerphone-monitor-session-tx.py'
-      - 'patches/0023-hackerphone-monitor-sme-session.py'
 
 permissions:
   contents: read
@@ -190,10 +189,11 @@ jobs:
           python3 "$GITHUB_WORKSPACE/repo/patches/0021-hackerphone-monitor-tx-queue-start.py" "$MAIN"
           echo "=== patched main.c monitor-tx-queue-start ==="
           grep -n 'HACKERPHONE_0021' "$MAIN" || { echo "ERROR: 0021 marker missing"; exit 1; }
-          # --- APPLY 0023: open an SME session for the monitor adapter (monitor-mode inject) ---
-          python3 "$GITHUB_WORKSPACE/repo/patches/0023-hackerphone-monitor-sme-session.py" "$MAIN"
-          echo "=== patched main.c monitor-sme-session ==="
-          grep -n 'HACKERPHONE_0023' "$MAIN" || { echo "ERROR: 0023 marker missing"; exit 1; }
+          # NOTE: patch 0023 (open SME session for the monitor adapter) is intentionally NOT
+          # applied: tested on-device, sme_OpenSession fails with "SME in stop state" because
+          # the VOS_MONITOR_MODE personality never starts SME, so no TX session is possible in
+          # standalone monitor. The 0023 script is kept in patches/ only as documentation of
+          # that tested dead-end. Monitor = full CAPTURE; injection stays in SCC/associated mode.
 
       - name: Install dependencies
         run: |
