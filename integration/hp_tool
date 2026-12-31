@@ -1,7 +1,20 @@
 #!/system/bin/sh
 # hp_tool <capture-tool> [args...] - root dispatcher behind the transparent PATH shims.
-# Ensures native monitor mode (which also starts the background watcher), then runs the
-# real chroot capture tool. Auto-revert to normal Wi-Fi is handled by hp_mon_watch.
+# Two capture personalities on one radio (firmware either/or), routed automatically:
+#  - plain scan (no --bssid): con_mode=4 pure monitor, channel-hops all APs (hp_mon_enter).
+#  - targeted (--bssid given): SCC mode (associated + mon0 on the AP's channel) so a deauth
+#    can run at the same time -> this is the handshake-capture path. Captures on mon0.
 TOOL="$1"; shift
-/data/adb/hp_mon_enter 3 >/dev/null 2>&1
-exec chroot /data/local/nhsystem/kali-arm64 /usr/sbin/"$TOOL" "$@"
+K=/data/local/nhsystem/kali-arm64
+BSSID=""; prev=""
+for a in "$@"; do [ "$prev" = "--bssid" ] && BSSID="$a"; prev="$a"; done
+if [ -n "$BSSID" ] && { [ "$TOOL" = airodump-ng ] || [ "$TOOL" = tcpdump ]; }; then
+  /data/adb/hp_scc_enter "$BSSID" >/dev/null 2>&1 || { echo "[hp] could not enter capture mode"; exit 1; }
+  # standard command says wlan0; the SCC capture netdev is mon0 -> swap it
+  set -- $(for a in "$@"; do [ "$a" = wlan0 ] && echo mon0 || echo "$a"; done)
+  trap 'iw dev mon0 del 2>/dev/null' INT TERM EXIT
+  chroot "$K" /usr/sbin/"$TOOL" "$@"
+else
+  /data/adb/hp_mon_enter 3 >/dev/null 2>&1
+  exec chroot "$K" /usr/sbin/"$TOOL" "$@"
+fi

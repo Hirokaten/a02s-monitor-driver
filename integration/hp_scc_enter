@@ -1,0 +1,30 @@
+#!/system/bin/sh
+# hp_scc_enter <ap-bssid> - deauth-CAPABLE capture mode: stay ASSOCIATED to your AP and
+# run a same-channel SCC monitor on mon0. Unlike con_mode=4, this allows capture + deauth
+# at the same time on one radio (proven ROUND 26/32), which is what handshake capture needs.
+K=/data/local/nhsystem/kali-arm64
+# 1. leave con_mode=4 monitor if we are in it
+if [ "$(iw dev 2>/dev/null | grep -c Interface)" = "0" ]; then
+  [ -f /data/adb/hp_mon_watch.pid ] && kill "$(cat /data/adb/hp_mon_watch.pid 2>/dev/null)" 2>/dev/null
+  rm -f /data/adb/hp_mon_watch.pid
+  /data/adb/hp_mon_exit >/dev/null 2>&1
+fi
+# 2. associate to your own AP (via stored conf) if not already
+if ! iw dev wlan0 link 2>/dev/null | grep -qi "Connected to"; then
+  ip link set wlan0 up
+  chmod 644 "$K/root/wpa_nc.conf" 2>/dev/null
+  chroot "$K" /sbin/wpa_supplicant -B -i wlan0 -Dnl80211 -c /root/wpa_nc.conf >/dev/null 2>&1
+  chmod 600 "$K/root/wpa_nc.conf" 2>/dev/null
+  i=0; while [ "$i" -lt 20 ]; do iw dev wlan0 link 2>/dev/null | grep -qi "Connected to" && break; sleep 1; i=$((i+1)); done
+fi
+iw dev wlan0 link 2>/dev/null | grep -qi "Connected to" || { echo "[hp] SCC needs association to your own AP"; exit 1; }
+# 3. channel from the association
+FREQ=$(iw dev wlan0 link 2>/dev/null | grep -oE "freq [0-9]+" | grep -oE "[0-9]+" | head -1)
+CH=$(( (FREQ-2407)/5 )); [ "$CH" -ge 1 ] 2>/dev/null && [ "$CH" -le 14 ] 2>/dev/null || CH=3
+# 4. add mon0 + start native SCC monitor on the associated channel
+iw dev mon0 del 2>/dev/null
+iw dev wlan0 interface add mon0 type monitor 2>/dev/null
+ip link set mon0 up 2>/dev/null
+echo "$CH" > /proc/hp_monstart 2>/dev/null
+# 5. idempotent chroot binds
+for d in dev proc sys; do grep -q " $K/$d " /proc/mounts 2>/dev/null || mount -o bind "/$d" "$K/$d" 2>/dev/null; done

@@ -36,6 +36,26 @@ WEXT-only in con_mode=4), >=1 means normal STA.
   `hp_deauth` stages the 27-byte frame to a file and pushes it with `dd` (ONE write() -
   `printf > /proc/hp_shoot` dribbles byte-by-byte and the handler rejects count<25 as EINVAL).
 
+## Handshake capture (transparent, SCC mode)
+WPA 4-way handshake capture needs capture AND deauth at the same time. con_mode=4 pure
+monitor can't TX, so the layer uses a THIRD mode for this: SCC (`hp_scc_enter`) - stay
+ASSOCIATED to your own AP and run a same-channel monitor on `mon0` (native STA_MONITOR_SCC
+via /proc/hp_monstart). In SCC, capture on mon0 and deauth via /proc/hp_shoot run together
+on one radio (proven: ~8000 frames captured on mon0 while a deauth fired, stayed associated,
+no crash). This is auto-selected: a capture tool WITH `--bssid <ap>` routes to SCC and the
+`wlan0` argument is swapped to `mon0`; without `--bssid` it is con_mode=4 channel-hopping scan.
+
+Standard two-command workflow just works:
+```
+airodump-ng --bssid <YOUR-AP> -c <ch> -w cap wlan0   # SCC capture (mon0, associated)
+aireplay-ng --deauth 5 -a <YOUR-AP> -c <client> wlan0 # deauth runs WITHOUT breaking capture
+```
+A real handshake needs a client to (re)connect to your AP during the window - the deauth
+forces that, OR toggle the client's Wi-Fi (ROUND 20 method). Verify with aircrack-ng/tshark
+on the .cap (NOT the chroot's tcpdump - it can't read this pcap linktype; tshark/aircrack can).
+Caveats: SCC is locked to the AP's channel (no hopping); after capture, mon0 may linger (a
+reload or reboot clears it); only your own AP (association needs its stored conf).
+
 ## Not covered
 - Other aireplay attack modes (fakeauth, arpreplay, etc.) - the chip's TX is limited to this
   deauth path. Simultaneous capture+inject on one radio is a firmware either/or (two
