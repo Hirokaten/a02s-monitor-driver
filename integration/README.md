@@ -25,11 +25,21 @@ This layer hides that:
 Mode marker used everywhere: `iw dev | grep -c Interface` == 0 means monitor (wlan0 is
 WEXT-only in con_mode=4), >=1 means normal STA.
 
-## Covered / not covered
-- COVERED (transparent): airodump-ng, tcpdump, airmon-ng, wash - full-air CAPTURE incl beacons.
-- NOT covered: aireplay-ng deauth / injection. On this chip TX needs the STA personality
-  (monitor personality runs no SME, so no TX session is possible - tested). Deauth stays
-  on the associated-mode /proc inject path, a separate mechanism, not this capture layer.
+## Covered
+- CAPTURE (transparent, monitor mode): airodump-ng, tcpdump, airmon-ng, wash - full air incl beacons.
+- DEAUTH (transparent, associated mode): `aireplay-ng --deauth <n> -a <bssid> [-c <client>] wlan0`.
+  The shim parses the aireplay deauth options and routes them to the associated-mode
+  `/proc/hp_shoot` path (chan byte 0 = no-ROC inject on the current channel). The source MAC
+  is the AP we are associated to (a known peer), so the firmware radiates the frame
+  (confirmed on-air: `HACKERPHONE_TXCNF txCompleteStatus=1`). It auto-switches out of monitor
+  and associates to your own AP first (TX needs the STA personality; monitor has no SME/TX).
+  `hp_deauth` stages the 27-byte frame to a file and pushes it with `dd` (ONE write() -
+  `printf > /proc/hp_shoot` dribbles byte-by-byte and the handler rejects count<25 as EINVAL).
+
+## Not covered
+- Other aireplay attack modes (fakeauth, arpreplay, etc.) - the chip's TX is limited to this
+  deauth path. Simultaneous capture+inject on one radio is a firmware either/or (two
+  personalities), so the layer does capture in monitor and deauth in associated mode, never both at once.
 
 ## Install (on the phone, as root)
 Copy hp_tool/hp_mon_enter/hp_mon_exit/hp_mon_watch to /data/adb/ (chmod 755), and the
