@@ -1,0 +1,23 @@
+#!/system/bin/sh
+# hp_mon_watch - independent auto-revert: when no capture tool has run for a grace period,
+# return the internal Wi-Fi to normal STA mode. Portable (reads /proc/<pid>/comm, no pgrep).
+GRACE=0
+busy() {
+  for c in /proc/[0-9]*/comm; do
+    read n < "$c" 2>/dev/null
+    case "$n" in airodump-ng|aireplay-ng|tcpdump|wash|airmon-ng) return 0;; esac
+  done
+  return 1
+}
+while true; do
+  sleep 5
+  if busy; then GRACE=0
+  else
+    GRACE=$((GRACE+1))
+    if [ "$GRACE" -ge 2 ]; then
+      /data/adb/hp_mon_exit >/dev/null 2>&1
+      rm -f /data/adb/hp_mon_watch.pid
+      exit 0
+    fi
+  fi
+done

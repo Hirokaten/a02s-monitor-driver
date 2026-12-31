@@ -1,0 +1,7 @@
+#!/system/bin/sh
+# hp_tool <capture-tool> [args...] - root dispatcher behind the transparent PATH shims.
+# Ensures native monitor mode (which also starts the background watcher), then runs the
+# real chroot capture tool. Auto-revert to normal Wi-Fi is handled by hp_mon_watch.
+TOOL="$1"; shift
+/data/adb/hp_mon_enter 3 >/dev/null 2>&1
+exec chroot /data/local/nhsystem/kali-arm64 /usr/sbin/"$TOOL" "$@"

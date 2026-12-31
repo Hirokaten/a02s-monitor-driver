@@ -1,0 +1,11 @@
+#!/system/bin/sh
+# hp_mon_exit - return the internal Wi-Fi to normal STA mode (normal Wi-Fi back).
+MOD=/data/adb/stamon_pronto_wlan.ko
+K=/data/local/nhsystem/kali-arm64
+for d in sys proc dev; do umount "$K/$d" 2>/dev/null; done
+rmmod wlan 2>/dev/null
+sleep 2
+insmod "$MOD" || { echo "[hp] insmod normal FAILED"; exit 1; }
+sleep 2
+ip link set wlan0 up 2>/dev/null
+echo "[hp] normal STA mode restored"

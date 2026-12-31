@@ -1,0 +1,27 @@
+#!/system/bin/sh
+# hp_mon_enter [channel] - native monitor mode (con_mode=4). Invisible plumbing.
+MOD=/data/adb/stamon_pronto_wlan.ko
+K=/data/local/nhsystem/kali-arm64
+CH="${1:-3}"
+IFN=$(iw dev 2>/dev/null | grep -c Interface)
+if [ "$IFN" = "0" ] && [ -e /proc/hp_monstart ]; then
+  :
+else
+  pkill wpa_supplicant 2>/dev/null
+  rmmod wlan 2>/dev/null
+  sleep 2
+  insmod "$MOD" con_mode=4 || { echo "[hp] insmod con_mode=4 FAILED"; exit 1; }
+  sleep 3
+  ip link set wlan0 up
+  sleep 1
+fi
+echo "$CH" > /proc/hp_monstart 2>/dev/null
+for d in dev proc sys; do
+  grep -q " $K/$d " /proc/mounts 2>/dev/null || mount -o bind "/$d" "$K/$d" 2>/dev/null
+done
+# launch the auto-revert watcher once
+PIDF=/data/adb/hp_mon_watch.pid
+if [ ! -f "$PIDF" ] || ! kill -0 "$(cat "$PIDF" 2>/dev/null)" 2>/dev/null; then
+  nohup sh /data/adb/hp_mon_watch >/dev/null 2>&1 &
+  echo $! > "$PIDF"
+fi
