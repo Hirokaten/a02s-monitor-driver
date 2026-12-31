@@ -56,6 +56,16 @@ on the .cap (NOT the chroot's tcpdump - it can't read this pcap linktype; tshark
 Caveats: SCC is locked to the AP's channel (no hopping); after capture, mon0 may linger (a
 reload or reboot clears it); only your own AP (association needs its stored conf).
 
+## Fully-automatic handshake (hp_handshake)
+`hp_handshake <your-ap> [client]` captures a WPA 4-way with NO user action: enters SCC,
+starts the mon0 capture, auto-discovers an active client (data-frame sender that isn't the
+AP/broadcast/multicast), fires a TARGETED deauth at it (src=AP, a known peer, so the firmware
+radiates it), and loops deauth+check until >=4 EAPOL land, then runs aircrack-ng. A targeted
+deauth is essential - broadcast deauth is widely ignored by clients. Proven on-device:
+auto-found client 4e:4d:..:d9, deauthed it, caught TWO complete 4-ways (EAPOL msgs 1-2-3-4
+twice) with NightCity on the FIRST round, phone stayed associated and alive. Verify with
+tshark `-Y eapol` or aircrack-ng (NOT the chroot tcpdump).
+
 ## Not covered
 - Other aireplay attack modes (fakeauth, arpreplay, etc.) - the chip's TX is limited to this
   deauth path. Simultaneous capture+inject on one radio is a firmware either/or (two
