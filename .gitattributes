@@ -1,0 +1,4 @@
+# Operator scripts run on Android/Linux — keep them LF regardless of the OS you clone on.
+integration/hp* text eol=lf
+integration/shim-* text eol=lf
+*.sh text eol=lf

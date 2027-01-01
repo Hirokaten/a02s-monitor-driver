@@ -3,11 +3,11 @@
 # run a same-channel SCC monitor on mon0. Unlike con_mode=4, this allows capture + deauth
 # at the same time on one radio (proven ROUND 26/32), which is what handshake capture needs.
 K=/data/local/nhsystem/kali-arm64
-# 1. leave con_mode=4 monitor if we are in it
-if [ "$(iw dev 2>/dev/null | grep -c Interface)" = "0" ]; then
+# 1. ensure STA-mode research module is live (autopilot: auto-leaves NORMAL Wi-Fi or con_mode=4 monitor)
+if [ ! -e /proc/hp_shoot ]; then
   [ -f /data/adb/hp_mon_watch.pid ] && kill "$(cat /data/adb/hp_mon_watch.pid 2>/dev/null)" 2>/dev/null
   rm -f /data/adb/hp_mon_watch.pid
-  /data/adb/hp_mon_exit >/dev/null 2>&1
+  /data/adb/hp_to_research >/dev/null 2>&1 || { echo "[hp] SCC: could not enter research mode"; exit 1; }
 fi
 # 2. associate to your own AP (via stored conf) if not already
 if ! iw dev wlan0 link 2>/dev/null | grep -qi "Connected to"; then

@@ -1,0 +1,19 @@
+#!/system/bin/sh
+# hp_to_normal - AUTOPILOT return point: restore NORMAL everyday Wi-Fi (stock module + Android
+# framework). Called by the idle auto-revert watcher (hp_mon_watch) and by `hp normal`. Idempotent.
+VENDOR_MOD=/vendor/lib/modules/pronto_wlan.ko
+K=/data/local/nhsystem/kali-arm64
+# tear down research plumbing
+iw dev mon0 del 2>/dev/null; iw dev vif1 del 2>/dev/null
+pkill wpa_supplicant 2>/dev/null
+[ -f /data/adb/hp_mon_watch.pid ] && kill "$(cat /data/adb/hp_mon_watch.pid 2>/dev/null)" 2>/dev/null
+rm -f /data/adb/hp_mon_watch.pid
+for d in sys proc dev; do umount "$K/$d" 2>/dev/null; done
+rmmod wlan 2>/dev/null
+sleep 2
+# reveal the stock module if a research overlay is bind-mounted over it
+if mount 2>/dev/null | grep -q " $VENDOR_MOD "; then umount "$VENDOR_MOD" 2>/dev/null; fi
+# the disable+enable CYCLE is required to unstick the framework (plain enable does nothing)
+svc wifi disable 2>/dev/null; sleep 2
+svc wifi enable 2>/dev/null
+exit 0

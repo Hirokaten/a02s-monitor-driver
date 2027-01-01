@@ -7,6 +7,8 @@
 # Source MAC is always the AP's BSSID (a known peer either way), so the firmware radiates it.
 DEST="${1:-ff:ff:ff:ff:ff:ff}"; COUNT="${2:-5}"; ARGBSSID="$3"
 K=/data/local/nhsystem/kali-arm64
+# autopilot: ensure our research module is live (auto-leave NORMAL Wi-Fi) before any TX
+[ -e /proc/hp_shoot ] || /data/adb/hp_to_research >/dev/null 2>&1 || { echo "[hp] could not enter research mode"; exit 1; }
 [ "$COUNT" -gt 0 ] 2>/dev/null || COUNT=10
 [ "$COUNT" -gt 64 ] 2>/dev/null && COUNT=64
 hexmac() { echo "$1" | tr 'A-F' 'a-f' | sed 's/^/\\x/; s/:/\\x/g'; }

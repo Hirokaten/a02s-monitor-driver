@@ -1,0 +1,22 @@
+#!/system/bin/sh
+# hp_to_research [conmode] - AUTOPILOT: ensure our patched module is live, auto-leaving NORMAL
+# Wi-Fi if the Android framework currently holds the radio. Single source of truth: every shim,
+# hp_mon_enter / hp_scc_enter / hp_deauth and `hp research` call THIS. Idempotent-ish (reloads).
+#   conmode "4" = pure monitor (channel-hop capture) ; empty = STA/SCC (assoc / inject / deauth)
+RESEARCH_MODULE=/data/adb/stamon_pronto_wlan.ko
+[ -f "$RESEARCH_MODULE" ] || RESEARCH_MODULE=/data/local/tmp/stamon/pronto_v19.ko
+CM="$1"
+svc wifi disable 2>/dev/null; sleep 3        # take the radio back from the framework (normal mode)
+iw dev mon0 del 2>/dev/null; iw dev vif1 del 2>/dev/null
+pkill wpa_supplicant 2>/dev/null
+rmmod wlan 2>/dev/null
+sleep 2
+if [ "$CM" = 4 ]; then
+  insmod "$RESEARCH_MODULE" con_mode=4 || { echo "[hp] insmod con_mode=4 FAILED"; exit 1; }
+else
+  insmod "$RESEARCH_MODULE" || { echo "[hp] insmod FAILED"; exit 1; }
+fi
+sleep 3
+ip link set wlan0 up 2>/dev/null
+sleep 1
+exit 0

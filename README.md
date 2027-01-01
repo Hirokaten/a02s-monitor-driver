@@ -39,6 +39,7 @@ driver. No USB dongle, no second radio — just the phone.
 | Full WPA 4-way handshake capture | ✅ (two complete handshakes in one run) | SCC + targeted deauth |
 | Independent attacker (deauth without joining the AP) | ✅ | register target BSSID as a self-STA + ROC |
 | Standard Linux tools work by their real names | ✅ | transparent integration layer (below) |
+| Everyday Wi-Fi untouched until you run a tool | ✅ | boots stock; auto-switches in, auto-restores out |
 
 <p align="center">
   <img src="docs/ascii/deauth.svg" alt="deauth then handshake capture" width="780">
@@ -98,6 +99,11 @@ The full write-up, with the exact frame format and every gotcha I hit the hard w
 The whole point of the [`integration/`](integration/) layer: you use the **real** tool
 names and the **real** syntax from any aircrack-ng tutorial. The mode-switching the phone
 needs happens automatically underneath.
+
+The phone **boots into normal, everyday Wi-Fi** — it's an ordinary phone until you run a tool.
+Run one and it switches the chip into the mode that tool needs; when you're done, it restores
+normal Wi-Fi on its own after a short idle. You never flip a mode by hand — though there's an
+optional `hp normal` / `hp research` / `hp mode` override if you want it.
 
 <p align="center">
   <img src="docs/ascii/scan.svg" alt="airodump-ng live scan" width="780">

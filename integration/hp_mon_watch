@@ -15,7 +15,7 @@ while true; do
   else
     GRACE=$((GRACE+1))
     if [ "$GRACE" -ge 2 ]; then
-      /data/adb/hp_mon_exit >/dev/null 2>&1
+      /data/adb/hp_to_normal >/dev/null 2>&1   # autopilot: return to NORMAL everyday Wi-Fi
       rm -f /data/adb/hp_mon_watch.pid
       exit 0
     fi

