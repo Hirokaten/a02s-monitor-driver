@@ -20,6 +20,8 @@ little WiFi research box. Monitor-mode capture and management-frame injection ru
 phone's **own** built-in Qualcomm WCN36xx chip, through a patched `prima` (`pronto_wlan.ko`)
 driver. No USB dongle, no second radio — just the phone.
 
+**Installing a release on a phone? → [INSTALL.md](INSTALL.md).**
+
 ---
 
 > ⚠️ **Own gear only** — a learning project; use it only on your own network and devices.
