@@ -1,0 +1,134 @@
+name: BT build - physwizz kernel + hci_smd (legacy SMD HCI, module)
+
+# Builds the ported legacy SMD HCI bridge (bt/hci_smd.c) as a loadable module
+# against the physwizz A025F kernel (same base as our running Image), so it has
+# matching vermagic + symbol CRCs and registers a standard hci0 for BlueZ.
+# Assembles NO boot.img, flashes nothing, touches no phone.
+#
+# Triggered by pushing this file or bt/hci_smd.c, or manually (workflow_dispatch).
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/build-hci-smd.yml'
+      - 'bt/hci_smd.c'
+
+permissions:
+  contents: read
+
+jobs:
+  bt-build:
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Checkout this repo (hci_smd.c + defconfig)
+        uses: actions/checkout@v4
+        with:
+          path: repo
+
+      - name: Fetch physwizz A025F kernel (pinned) + wire in hci_smd
+        run: |
+          set -e
+          PHYS_COMMIT=be25330b634bc1ad0c40451510bdccc5ed1cb685
+          git init ksrc
+          cd ksrc
+          git remote add origin https://github.com/physwizz/A025f-S-s8.git
+          git fetch --depth=1 origin "$PHYS_COMMIT"
+          git checkout -q FETCH_HEAD
+          echo "physwizz source files: $(git ls-files | wc -l)"
+          head -3 Makefile
+          cp "$GITHUB_WORKSPACE/repo/a02q_cis_open_defconfig" arch/arm64/configs/a02q_cis_open_defconfig
+          sed -i '/kernelsu/d' drivers/Kconfig drivers/Makefile 2>/dev/null || true
+
+          # --- inject our ported driver into drivers/bluetooth/ ---
+          cp "$GITHUB_WORKSPACE/repo/bt/hci_smd.c" drivers/bluetooth/hci_smd.c
+          # Makefile: build it when CONFIG_BT_HCISMD is set
+          grep -q 'CONFIG_BT_HCISMD' drivers/bluetooth/Makefile \
+            || echo 'obj-$(CONFIG_BT_HCISMD) += hci_smd.o' >> drivers/bluetooth/Makefile
+          # Kconfig: declare the symbol so olddefconfig + kbuild keep it
+          grep -q 'BT_HCISMD' drivers/bluetooth/Kconfig || cat >> drivers/bluetooth/Kconfig <<'EOF'
+
+config BT_HCISMD
+	tristate "Qualcomm legacy SMD HCI (hackerphone A02s)"
+	depends on BT && MSM_SMD
+	help
+	  Bridge the WCNSS BT SMD channels (APPS_RIVA_BT_CMD/ACL) to a standard
+	  hci device so BlueZ can drive the internal controller directly.
+EOF
+          echo "=== bluetooth wiring now ==="
+          grep -nE 'BT_HCISMD|hci_smd' drivers/bluetooth/Kconfig drivers/bluetooth/Makefile || true
+          test -f drivers/bluetooth/hci_smd.c || { echo "ERROR: hci_smd.c not injected"; exit 1; }
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bc bison flex libssl-dev make device-tree-compiler git zip ccache build-essential libtinfo5 lib32z1 lib32stdc++6 python2 kmod
+          sudo ln -sf /usr/bin/python2 /usr/bin/python
+
+      - name: Clone toolchains
+        run: |
+          git clone --depth=1 -b lineage-19.1 https://github.com/LineageOS/android_prebuilts_gcc_linux-x86_aarch64_aarch64-linux-android-4.9.git gcc64
+          git clone --depth=1 -b lineage-19.1 https://github.com/LineageOS/android_prebuilts_gcc_linux-x86_arm_arm-linux-androideabi-4.9.git gcc32
+          git clone --depth=1 -b tools https://github.com/RyuujiX/android-kernel-tools.git clang-tools
+
+      - name: Build kernel (SIG_FORCE off) + hci_smd module
+        run: |
+          set -o pipefail
+          export PATH="$PWD/clang-tools/clang/host/linux-x86/clang-r416183b/bin:$PWD/gcc64/bin:$PWD/gcc32/bin:$PATH"
+          export LD_LIBRARY_PATH="$PWD/clang-tools/clang/host/linux-x86/clang-r416183b/lib64:$LD_LIBRARY_PATH"
+          export ARCH=arm64
+          cd ksrc
+          printf '%s\n' '#!/usr/bin/env python2' 'import sys, subprocess' 'sys.exit(subprocess.call(sys.argv[1:]))' > scripts/gcc-wrapper.py
+          chmod +x scripts/gcc-wrapper.py
+          find . \( -name 'Makefile*' -o -name 'Kbuild*' -o -name '*.mk' \) -exec sed -i 's/-Werror[a-zA-Z0-9=,_-]*//g' {} +
+          : > .scmversion
+          chmod +x tools/dtc || true
+          ARGS="O=out ARCH=arm64 CC=clang CLANG_TRIPLE=aarch64-linux-gnu- CROSS_COMPILE=aarch64-linux-android- CROSS_COMPILE_ARM32=arm-linux-androideabi- DTC_EXT=$PWD/tools/dtc CONFIG_BUILD_ARM64_DT_OVERLAY=y"
+          mkdir -p out
+          make $ARGS a02q_cis_open_defconfig
+          # same approved change as the wlan build (SIG_FORCE off) + build our module
+          ./scripts/config --file out/.config -d MODULE_SIG_FORCE -e MODULES -e MODVERSIONS -m BT_HCISMD
+          make $ARGS olddefconfig
+          echo "=== config state ==="
+          grep -E '^(CONFIG_MODULE_SIG_FORCE|# CONFIG_MODULE_SIG_FORCE|CONFIG_BT=|CONFIG_BT_HCISMD|CONFIG_MSM_SMD=|CONFIG_MODVERSIONS|CONFIG_MODULES)' out/.config || true
+          # Image first (produces Module.symvers), then modules
+          make -j"$(nproc)" $ARGS KCFLAGS="-Wno-error" 2>&1 | tee ../build_kernel.log
+          make -j"$(nproc)" $ARGS KCFLAGS="-Wno-error" modules 2>&1 | tee ../build_modules.log
+          cp out/.config ../out_config.txt
+          cp out/Module.symvers ../Module.symvers || true
+          find "$PWD/out" -name 'hci_smd.ko' | tee /tmp/ko_list.txt
+
+      - name: Collect + verify hci_smd.ko
+        if: always()
+        run: |
+          cd "$GITHUB_WORKSPACE"
+          : > RESULTS.txt
+          echo "## hci_smd build" | tee -a RESULTS.txt
+          echo "## unresolved symbols / modpost" | tee -a RESULTS.txt
+          grep -niE 'undefined!|No rule to make|Section mismatch|modpost:.*(error|warning)|unknown symbol|hci_smd' build_kernel.log build_modules.log | tee -a RESULTS.txt || echo "none" | tee -a RESULTS.txt
+          N=$(grep -cve '^[[:space:]]*$' /tmp/ko_list.txt 2>/dev/null || echo 0)
+          echo "## hci_smd.ko count: $N" | tee -a RESULTS.txt
+          if [ "$N" -ge 1 ]; then
+            KO=$(grep -ve '^[[:space:]]*$' /tmp/ko_list.txt | head -1)
+            cp "$KO" hci_smd.ko
+            echo "## modinfo" | tee -a RESULTS.txt
+            modinfo "$KO" | grep -iE 'vermagic|depends|name|srcversion' | tee -a RESULTS.txt
+            echo "## imported symbol CRCs (modversions)" | tee -a RESULTS.txt
+            modprobe --dump-modversions "$KO" | sort | tee built_modversions.txt | grep -iE 'smd_|hci_' | tee -a RESULTS.txt || true
+          else
+            echo "hci_smd.ko NOT built - see build_modules.log" | tee -a RESULTS.txt
+          fi
+
+      - name: Upload artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: hci-smd-module
+          path: |
+            RESULTS.txt
+            hci_smd.ko
+            out_config.txt
+            Module.symvers
+            built_modversions.txt
+            build_kernel.log
+            build_modules.log
