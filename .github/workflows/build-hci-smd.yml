@@ -45,16 +45,18 @@ jobs:
           # Makefile: build it when CONFIG_BT_HCISMD is set
           grep -q 'CONFIG_BT_HCISMD' drivers/bluetooth/Makefile \
             || echo 'obj-$(CONFIG_BT_HCISMD) += hci_smd.o' >> drivers/bluetooth/Makefile
-          # Kconfig: declare the symbol so olddefconfig + kbuild keep it
-          grep -q 'BT_HCISMD' drivers/bluetooth/Kconfig || cat >> drivers/bluetooth/Kconfig <<'EOF'
-
-config BT_HCISMD
-	tristate "Qualcomm legacy SMD HCI (hackerphone A02s)"
-	depends on BT && MSM_SMD
-	help
-	  Bridge the WCNSS BT SMD channels (APPS_RIVA_BT_CMD/ACL) to a standard
-	  hci device so BlueZ can drive the internal controller directly.
-EOF
+          # Kconfig: declare the symbol so olddefconfig + kbuild keep it.
+          # (printf, not a heredoc, to keep the YAML block-scalar indentation valid.)
+          if ! grep -q 'BT_HCISMD' drivers/bluetooth/Kconfig; then
+            {
+              printf '\n'
+              printf 'config BT_HCISMD\n'
+              printf '\ttristate "Qualcomm legacy SMD HCI (hackerphone A02s)"\n'
+              printf '\tdepends on BT && MSM_SMD\n'
+              printf '\thelp\n'
+              printf '\t  Bridge the WCNSS BT SMD channels to a standard hci device.\n'
+            } >> drivers/bluetooth/Kconfig
+          fi
           echo "=== bluetooth wiring now ==="
           grep -nE 'BT_HCISMD|hci_smd' drivers/bluetooth/Kconfig drivers/bluetooth/Makefile || true
           test -f drivers/bluetooth/hci_smd.c || { echo "ERROR: hci_smd.c not injected"; exit 1; }
