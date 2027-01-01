@@ -1,0 +1,49 @@
+## TERMINAL  -  standard tools, zero custom commands
+$ airodump-ng wlan0
+ CH  BSSID               PWR   ENC    ESSID
+  3  AA:BB:CC:DD:EE:FF   -42   WPA2   TestAP
+  6  11:22:33:44:55:66   -71   WPA2   neighbor
+
+$ hp_handshake AA:BB:CC:DD:EE:FF
+[*] SCC monitor up on channel 3
+[*] active client 9A:1F:C4:0B:77:3C  ->  targeted deauth
+[+] EAPOL   1/4   2/4   3/4   4/4
+[+] WPA handshake captured   ok
+
+$ aircrack-ng -w rockyou.txt cap-01.cap
+    [00:09] 184207/14344392 keys tested  (strong key holds)
+## MONITOR MODE  -  con_mode=4
+             _ . - ~ - . _
+         ,~'       |       '~.
+       ,'        . | .        ',
+      /        .   |   .    o   \
+     ;       .     |     .       ;
+     |  o  . . . . O . . . . .    |
+     ;       '     |     '       ;
+      \        '   |   '    o    /
+       ',        ' | '    o    ,'
+         '~.       |       ,~'
+             ' - . _|_ . -
+---
+full air, incl. beacons  -  2.4 GHz  -  internal chip, no dongle
+## DEAUTH  -  management-frame injection
+   .------.                                   .--------.
+   | a02s |  ))) ))) )))   c0 00 .. 07 00     | client |
+   |  []  | ===========================>  ))  |  [xx]  |
+   '------'        ( deauth frame )           '--------'
+       |                                          |
+       '-> /proc/hp_shoot  (one write)            '-> knocked off
+           txCompleteStatus = 1
+## THREE FIRMWARE PERSONALITIES  -  one radio
+                      .-------------.
+                      |   WCN36xx   |
+                      |  one radio  |
+                      '------+------'
+           .-----------------+-----------------.
+           |                 |                 |
+      con_mode=4            SCC             2nd vif
+      ----------         ----------        ----------
+      pure monitor       associated +      independent
+      full air           mon0 (SCC)        attacker
+      beacons too        capture +         deauth without
+      no TX              deauth together   joining the AP
